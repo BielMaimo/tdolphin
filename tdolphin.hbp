@@ -1,6 +1,7 @@
 -w0
 -gui
 -inc
+-D__WIN__
 
 -hblib
 
