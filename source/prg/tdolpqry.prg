@@ -1584,7 +1584,6 @@ METHOD Save() CLASS TDolphinQry
          cPrimary = ::MakePrimaryKeyWhere()
          cQry   += " WHERE " + If( ! Empty( cPrimary ), cPrimary, ::BuildDataWhere() )
       ENDIF
-
       IF ::oServer:SqlQuery( cQry )
          ::LoadQuery()
       ENDIF
@@ -1697,6 +1696,13 @@ METHOD SetNewFilter( nType, cFilter, lRefresh ) CLASS TDolphinQry
       l = Eval( ::bOnNewFilter, Self, nType )
       // Convert automatically to logical value
       l = ValType( l ) == "L" .and. l
+   elseif nType == SET_ORDER .and. QryHasUnion( ::cQuery )                 // Biel 2612
+      // BuildQuery no sabe reconstruir un UNION: solo se cambia el ORDER BY   Biel 2612
+      ::cQuery := QryReplaceOrder( ::cQuery, ::cOrder )                    // Biel 2612
+      if lRefresh                                                          // Biel 2612
+         ::LoadQuery( .F. )                                                // Biel 2612
+      endif                                                                // Biel 2612
+      return cOldFilter                                                    // Biel 2612
    endif
    if l
       ::cQuery := ::BuildQuery( ::aColumns, ::aTables, ::cWhere, ::cGroup, ::cHaving, ::cOrder, ::cLimit )
@@ -1710,6 +1716,88 @@ METHOD SetNewFilter( nType, cFilter, lRefresh ) CLASS TDolphinQry
    ENDIF
 
 RETURN cOldFilter
+
+//<begin> Biel 2612
+//----------------------------------------------------//
+// .T. si la sentencia contiene UNION, a cualquier nivel de parentesis
+
+STATIC FUNCTION QryHasUnion( cQuery )
+RETURN QryFindWord( cQuery, "UNION", .F. ) > 0
+
+//----------------------------------------------------//
+// Cambia el ORDER BY principal (o lo anade) sin tocar el resto de la sentencia.
+// Conserva el LIMIT final. cOrder vacio elimina el ORDER BY.
+
+STATIC FUNCTION QryReplaceOrder( cQuery, cOrder )
+   LOCAL nOrder := QryFindWord( cQuery, "ORDER", .T. )
+   LOCAL nLimit := QryFindWord( cQuery, "LIMIT", .T. )
+   LOCAL cTail  := ""
+   LOCAL nEnd   := Len( cQuery ) + 1
+
+   IF nLimit > 0
+      cTail := " " + SubStr( cQuery, nLimit )
+      nEnd  := nLimit
+   ENDIF
+   IF nOrder > 0
+      nEnd := nOrder
+   ENDIF
+
+   cQuery := RTrim( Left( cQuery, nEnd - 1 ) )
+   IF ! Empty( cOrder )
+      cQuery += " ORDER BY " + AllTrim( cOrder )
+   ENDIF
+
+RETURN cQuery + cTail
+
+//----------------------------------------------------//
+// Posicion de la palabra cWord (en mayusculas) fuera de comillas; 0 si no esta.
+// lTop: .T. = solo fuera de parentesis
+
+STATIC FUNCTION QryFindWord( cQuery, cWord, lTop )
+   LOCAL cUp    := Upper( cQuery )
+   LOCAL nLen   := Len( cUp )
+   LOCAL nWord  := Len( cWord )
+   LOCAL nDepth := 0
+   LOCAL cQuote := ""
+   LOCAL cPrev  := " "
+   LOCAL n      := 1
+   LOCAL c
+
+   IF ! ( cWord $ cUp )
+      RETURN 0
+   ENDIF
+
+   DO WHILE n <= nLen
+      c := SubStr( cUp, n, 1 )
+      IF ! ( cQuote == "" )
+         IF c == "\" .AND. ! ( cQuote == "`" )
+            n++                            // caracter escapado
+         ELSEIF c == cQuote
+            cQuote := ""
+         ENDIF
+      ELSEIF c == "'" .OR. c == '"' .OR. c == "`"
+         cQuote := c
+      ELSEIF c == "("
+         nDepth++
+      ELSEIF c == ")"
+         nDepth--
+      ELSEIF ( ! lTop .OR. nDepth == 0 ) .AND. ;
+             SubStr( cUp, n, nWord ) == cWord .AND. ;
+             ! QryIsWordChar( cPrev ) .AND. ;
+             ! QryIsWordChar( SubStr( cUp, n + nWord, 1 ) )
+         RETURN n
+      ENDIF
+      cPrev := c
+      n++
+   ENDDO
+
+RETURN 0
+
+//----------------------------------------------------//
+
+STATIC FUNCTION QryIsWordChar( c )
+RETURN ! ( c == "" ) .AND. ( IsAlpha( c ) .OR. IsDigit( c ) .OR. c $ "_$." )
+//<end> Biel 2612
 
 //----------------------------------------------------//
 
